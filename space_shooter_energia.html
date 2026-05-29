@@ -1,0 +1,691 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>⚡ SPACE SHOOTER - MODO ENERGIA</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; -webkit-tap-highlight-color: transparent; }
+        body { background: #000; overflow: hidden; font-family: 'Orbitron', 'Courier New', monospace; touch-action: none; }
+        canvas { display: block; position: fixed; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; cursor: crosshair; z-index: 1; }
+        
+        .ui-panel { position: fixed; top: 15px; left: 15px; right: 15px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; pointer-events: none; z-index: 20; font-weight: bold; text-shadow: 0 0 5px #0af; }
+        .ui-card { background: rgba(0, 0, 0, 0.85); backdrop-filter: blur(8px); padding: 8px 18px; border-radius: 40px; border-left: 3px solid #0ff; color: #eef; font-size: 1rem; font-weight: bold; box-shadow: 0 0 12px rgba(0,255,255,0.3); pointer-events: auto; }
+        .score-board { background: rgba(0,0,0,0.85); color: #ffd966; }
+        .health-board { background: rgba(0,0,0,0.85); color: #ff6680; }
+        .distance-board { background: rgba(0,0,0,0.9); color: #6effb0; }
+        .restart-btn { pointer-events: auto; background: #ff3366; border: none; color: white; font-weight: bold; padding: 6px 20px; border-radius: 60px; cursor: pointer; font-size: 0.9rem; transition: 0.2s; }
+        .restart-btn:hover { background: #ff0044; transform: scale(1.02); }
+        .controls-info { position: fixed; bottom: 12px; left: 12px; background: rgba(0,0,0,0.7); padding: 6px 15px; border-radius: 28px; font-size: 0.75rem; color: #aaf; pointer-events: none; z-index: 20; }
+        .shoot-hint { position: fixed; bottom: 12px; right: 12px; background: rgba(0,0,0,0.7); padding: 6px 15px; border-radius: 28px; font-size: 0.75rem; color: #ffaa66; font-weight: bold; pointer-events: none; z-index: 20; }
+        .shield-hint { position: fixed; bottom: 50px; right: 12px; background: rgba(0,0,0,0.7); padding: 6px 15px; border-radius: 28px; font-size: 0.75rem; color: #44ffaa; font-weight: bold; pointer-events: none; z-index: 20; }
+        
+        .loading { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); color: cyan; background: rgba(0,0,0,0.95); padding: 20px; border-radius: 20px; z-index: 100; text-align: center; border: 2px solid cyan; }
+        .loading.hide { display: none; }
+    </style>
+</head>
+<body>
+
+<canvas id="gameCanvas"></canvas>
+<div class="loading" id="loadingScreen">⚡ CARREGANDO MODO ENERGIA...</div>
+
+<div class="ui-panel" id="gameUI">
+    <div class="ui-card score-board">🎯 PONTOS: <span id="scoreValue">0</span></div>
+    <div class="ui-card health-board">🛡️ VIDA: <span id="healthValue">5</span></div>
+    <div class="ui-card distance-board">🌍 DISTÂNCIA: <span id="distanceValue">0</span> / 10000 km</div>
+    <button class="restart-btn" id="restartButton">🚀 REINICIAR</button>
+</div>
+<div class="controls-info">🎮 WASD / SETAS → mover | 🔫 CLICK (segure) → atirar</div>
+<div class="shoot-hint">🔫 Cada tiro: -1.5⚡ | 💀 Destruir inimigo: +2.5⚡</div>
+<div class="shield-hint">🛡️ ESCUDO (E) - Consome 500⚡ por 5.5s | 🔵 Esferas: +50⚡</div>
+
+<script>
+(function(){
+    const canvas = document.getElementById('gameCanvas');
+    let ctx = canvas.getContext('2d');
+    let CW = window.innerWidth, CH = window.innerHeight;
+    
+    function resizeCanvas() { 
+        CW = window.innerWidth; 
+        CH = window.innerHeight; 
+        canvas.width = CW; 
+        canvas.height = CH; 
+    }
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+    
+    // ========== CONFIGURAÇÕES DO JOGO ==========
+    const MAX_ENERGY = 1000;
+    const SHOOT_ENERGY_COST = 1.5;
+    const ENEMY_KILL_ENERGY = 2.5;
+    const ENERGY_ORB_RECOVERY = 50;
+    const SHIELD_ENERGY_COST = 500;
+    const SHIELD_DURATION = 5500;
+    const MAX_DISTANCE = 10000;
+    
+    // Estados
+    let gameRunning = true;
+    let score = 0;
+    let playerHealth = 5;
+    let travelDistance = 0;
+    
+    // Energia
+    let currentEnergy = MAX_ENERGY;
+    let lowEnergyMode = false;
+    
+    // Escudo
+    let shieldActive = false;
+    let shieldTimer = 0;
+    
+    // Jogador
+    const PLAYER_SIZE = 48;
+    let playerX = CW/2 - PLAYER_SIZE/2;
+    let playerY = CH - 90;
+    let playerDamageFlash = 0;
+    let playerExplosion = null;
+    let baseSpeed = 5.5;
+    let currentSpeed = baseSpeed;
+    
+    // Entidades
+    let bullets = [];
+    let enemies = [];
+    let explosions = [];
+    let energyOrbs = [];
+    let enemyBullets = [];
+    
+    // Controles
+    let keys = { ArrowUp: false, ArrowDown: false, ArrowLeft: false, ArrowRight: false, w: false, s: false, a: false, d: false, e: false };
+    let canShoot = true;
+    let shootCooldownRemaining = 0;
+    const SHOOT_DELAY_MS = 200;
+    let mouseAimX = playerX + PLAYER_SIZE/2;
+    let shootRequest = false;
+    let lastSpawnTime = 0;
+    let lastOrbSpawn = 0;
+    
+    // IMAGENS (fallback)
+    let fallback = {};
+    
+    function generateFallbackSprites() {
+        const offCanvas = document.createElement('canvas');
+        const offCtx = offCanvas.getContext('2d');
+        
+        offCanvas.width = PLAYER_SIZE; offCanvas.height = PLAYER_SIZE;
+        offCtx.fillStyle = "#2ad4ff";
+        offCtx.beginPath();
+        offCtx.moveTo(PLAYER_SIZE/2, 4); offCtx.lineTo(PLAYER_SIZE-10, PLAYER_SIZE-14);
+        offCtx.lineTo(PLAYER_SIZE/2, PLAYER_SIZE-6); offCtx.lineTo(10, PLAYER_SIZE-14);
+        offCtx.fill();
+        offCtx.fillStyle = "#ffdd77"; offCtx.fillRect(PLAYER_SIZE/2-7, 8, 14, 18);
+        fallback.player = offCtx.getImageData(0, 0, PLAYER_SIZE, PLAYER_SIZE);
+        
+        offCanvas.width = 45; offCanvas.height = 45;
+        offCtx.fillStyle = "#8b5a2b";
+        offCtx.beginPath(); offCtx.ellipse(22, 22, 20, 20, 0, 0, Math.PI*2); offCtx.fill();
+        fallback.meteor = offCtx.getImageData(0, 0, 45, 45);
+        
+        offCanvas.width = 40; offCanvas.height = 40;
+        offCtx.fillStyle = "#aa55ee";
+        offCtx.beginPath(); offCtx.ellipse(20, 20, 18, 18, 0, 0, Math.PI*2); offCtx.fill();
+        fallback.alien = offCtx.getImageData(0, 0, 40, 40);
+        
+        offCanvas.width = 40; offCanvas.height = 40;
+        offCtx.fillStyle = "#ff6600";
+        offCtx.beginPath(); offCtx.arc(20, 20, 18, 0, Math.PI*2); offCtx.fill();
+        offCtx.fillStyle = "#ffcc00";
+        offCtx.beginPath(); offCtx.arc(20, 20, 10, 0, Math.PI*2); offCtx.fill();
+        fallback.explosion = offCtx.getImageData(0, 0, 40, 40);
+        
+        offCanvas.width = 22; offCanvas.height = 22;
+        offCtx.fillStyle = "#44aaff";
+        offCtx.beginPath(); offCtx.arc(11, 11, 9, 0, Math.PI*2); offCtx.fill();
+        offCtx.fillStyle = "#88ddff";
+        offCtx.beginPath(); offCtx.arc(11, 11, 5, 0, Math.PI*2); offCtx.fill();
+        fallback.energyOrb = offCtx.getImageData(0, 0, 22, 22);
+        
+        offCanvas.width = 80; offCanvas.height = 80;
+        offCtx.fillStyle = "#2c7da0";
+        offCtx.beginPath(); offCtx.arc(40, 40, 38, 0, Math.PI*2); offCtx.fill();
+        fallback.earth = offCtx.getImageData(0, 0, 80, 80);
+    }
+    generateFallbackSprites();
+    
+    function updateUI() {
+        document.getElementById('scoreValue').innerText = score;
+        document.getElementById('healthValue').innerText = playerHealth;
+        document.getElementById('distanceValue').innerText = `${Math.floor(travelDistance)} / ${MAX_DISTANCE}`;
+    }
+    
+    function restartGame() {
+        gameRunning = true;
+        score = 0;
+        playerHealth = 5;
+        travelDistance = 0;
+        currentEnergy = MAX_ENERGY;
+        lowEnergyMode = false;
+        shieldActive = false;
+        shieldTimer = 0;
+        bullets = [];
+        enemies = [];
+        explosions = [];
+        energyOrbs = [];
+        enemyBullets = [];
+        playerExplosion = null;
+        playerDamageFlash = 0;
+        canShoot = true;
+        currentSpeed = baseSpeed;
+        playerX = CW/2 - PLAYER_SIZE/2;
+        playerY = CH - 90;
+        mouseAimX = playerX + PLAYER_SIZE/2;
+        lastSpawnTime = performance.now();
+        lastOrbSpawn = performance.now();
+        updateUI();
+    }
+    
+    function damagePlayer(amount) {
+        if(!gameRunning) return;
+        if(shieldActive) return;
+        playerHealth -= amount;
+        playerDamageFlash = 8;
+        if(playerHealth <= 0) {
+            playerHealth = 0;
+            gameRunning = false;
+            playerExplosion = { x: playerX + PLAYER_SIZE/2 - 25, y: playerY + PLAYER_SIZE/2 - 25, timer: 20 };
+        }
+        updateUI();
+    }
+    
+    function addExplosion(x, y) { explosions.push({ x: x-20, y: y-20, timer: 12 }); }
+    
+    function rectCollide(r1, r2) {
+        return !(r2.x > r1.x + r1.w || r2.x + r2.w < r1.x || r2.y > r1.y + r1.h || r2.y + r2.h < r1.y);
+    }
+    
+    function shootFromPlayer() {
+        if(!gameRunning) return;
+        if(currentEnergy < SHOOT_ENERGY_COST) return;
+        
+        bullets.push({ x: playerX + PLAYER_SIZE/2 - 4, y: playerY - 8, w: 8, h: 16 });
+        currentEnergy = Math.max(0, currentEnergy - SHOOT_ENERGY_COST);
+        
+        if(currentEnergy <= 100 && !lowEnergyMode) {
+            lowEnergyMode = true;
+            currentSpeed = baseSpeed * 0.4;
+        } else if(currentEnergy > 100 && lowEnergyMode) {
+            lowEnergyMode = false;
+            currentSpeed = baseSpeed;
+        }
+    }
+    
+    function activateShield() {
+        if(!gameRunning) return;
+        if(shieldActive) return;
+        if(currentEnergy < SHIELD_ENERGY_COST) return;
+        
+        currentEnergy -= SHIELD_ENERGY_COST;
+        shieldActive = true;
+        shieldTimer = SHIELD_DURATION;
+        
+        if(currentEnergy <= 100) {
+            lowEnergyMode = true;
+            currentSpeed = baseSpeed * 0.4;
+        }
+    }
+    
+    function addEnergy(amount) {
+        currentEnergy = Math.min(MAX_ENERGY, currentEnergy + amount);
+        if(currentEnergy > 100 && lowEnergyMode) {
+            lowEnergyMode = false;
+            currentSpeed = baseSpeed;
+        }
+    }
+    
+    function spawnEnemy() {
+        if(!gameRunning) return;
+        const type = Math.random() < 0.6 ? "meteor" : "alien";
+        let size = type === "meteor" ? 45 : 40;
+        let hp = type === "meteor" ? 2 : 2;
+        let speedY = 2.0 + Math.random() * 1.8;
+        let speedX = (Math.random() - 0.5) * 2.2;
+        let x = Math.random() * (CW - size - 20) + 10;
+        enemies.push({ x, y: -size, w: size, h: size, type, hp, maxHp: hp, speedX, speedY, damageFlash: 0, shootTimer: 0 });
+    }
+    
+    function spawnEnergyOrb() {
+        if(!gameRunning) return;
+        let x = Math.random() * (CW - 30) + 15;
+        energyOrbs.push({ x, y: -22, w: 22, h: 22, speedY: 1.8 });
+    }
+    
+    function updateGame(now) {
+        if(!gameRunning) {
+            if(playerExplosion) { playerExplosion.timer--; if(playerExplosion.timer <= 0) playerExplosion = null; }
+            return;
+        }
+        
+        if(playerDamageFlash > 0) playerDamageFlash--;
+        
+        if(shieldActive) {
+            shieldTimer -= 16;
+            if(shieldTimer <= 0) shieldActive = false;
+        }
+        
+        let moveX = 0, moveY = 0;
+        if(keys.ArrowLeft || keys.a) moveX = -1;
+        if(keys.ArrowRight || keys.d) moveX = 1;
+        if(keys.ArrowUp || keys.w) moveY = -1;
+        if(keys.ArrowDown || keys.s) moveY = 1;
+        
+        playerX += moveX * currentSpeed;
+        playerY += moveY * currentSpeed;
+        playerX = Math.min(Math.max(playerX, 8), CW - PLAYER_SIZE - 8);
+        playerY = Math.min(Math.max(playerY, 40), CH - 70);
+        
+        if(keys.e && !shieldActive && currentEnergy >= SHIELD_ENERGY_COST) {
+            activateShield();
+            keys.e = false;
+        }
+        
+        if(shootRequest && currentEnergy >= SHOOT_ENERGY_COST && canShoot) {
+            shootFromPlayer();
+            canShoot = false;
+            shootCooldownRemaining = SHOOT_DELAY_MS;
+        }
+        
+        if(!canShoot) {
+            shootCooldownRemaining -= 16;
+            if(shootCooldownRemaining <= 0) canShoot = true;
+        }
+        
+        for(let i=0; i<bullets.length; i++) {
+            bullets[i].y -= 8;
+            if(bullets[i].y + 16 < 0 || bullets[i].y > CH) { bullets.splice(i,1); i--; }
+        }
+        
+        for(let e of enemies) {
+            e.shootTimer = (e.shootTimer || 0) + 16;
+            if(e.type === "alien" && e.shootTimer >= 1000) {
+                e.shootTimer = 0;
+                enemyBullets.push({ x: e.x + e.w/2 - 3, y: e.y + e.h, w: 6, h: 12 });
+            }
+        }
+        
+        for(let i=0; i<enemies.length; i++) {
+            const e = enemies[i];
+            if(e.damageFlash > 0) e.damageFlash--;
+            e.x += e.speedX;
+            e.y += e.speedY;
+            if(e.x < 0) e.x = 0;
+            if(e.x + e.w > CW) e.x = CW - e.w;
+            if(e.y + e.h > CH + 150 || e.y + e.h < -150) {
+                enemies.splice(i,1);
+                i--;
+                continue;
+            }
+            const playerRect = {x: playerX, y: playerY, w: PLAYER_SIZE, h: PLAYER_SIZE};
+            const enemyRect = {x: e.x, y: e.y, w: e.w, h: e.h};
+            if(rectCollide(playerRect, enemyRect)) {
+                damagePlayer(1);
+                addExplosion(e.x + e.w/2, e.y + e.h/2);
+                enemies.splice(i,1);
+                i--;
+                if(!gameRunning) return;
+            }
+        }
+        if(!gameRunning) return;
+        
+        for(let i=0; i<enemyBullets.length; i++) {
+            let b = enemyBullets[i];
+            b.y += 6;
+            if(b.y > CH || b.y + 12 < 0) { enemyBullets.splice(i,1); i--; continue; }
+            if(rectCollide({x:playerX, y:playerY, w:PLAYER_SIZE, h:PLAYER_SIZE}, {x:b.x, y:b.y, w:6, h:12})) {
+                damagePlayer(1);
+                enemyBullets.splice(i,1);
+                i--;
+            }
+        }
+        if(!gameRunning) return;
+        
+        for(let i=0; i<bullets.length; i++) {
+            const bullet = bullets[i];
+            let hitIndex = -1;
+            for(let j=0; j<enemies.length; j++) {
+                const e = enemies[j];
+                if(rectCollide({x:bullet.x, y:bullet.y, w:8, h:16}, {x:e.x, y:e.y, w:e.w, h:e.h})) {
+                    hitIndex = j;
+                    break;
+                }
+            }
+            if(hitIndex !== -1) {
+                const enemy = enemies[hitIndex];
+                enemy.hp--;
+                enemy.damageFlash = 5;
+                if(enemy.hp <= 0) {
+                    const points = (enemy.type === "meteor") ? 20 : 35;
+                    score += points;
+                    addEnergy(ENEMY_KILL_ENERGY);
+                    addExplosion(enemy.x + enemy.w/2, enemy.y + enemy.h/2);
+                    enemies.splice(hitIndex,1);
+                } else {
+                    addExplosion(bullet.x + 4, bullet.y + 4);
+                }
+                bullets.splice(i,1);
+                i--;
+            }
+        }
+        
+        for(let i=0; i<energyOrbs.length; i++) {
+            let orb = energyOrbs[i];
+            orb.y += orb.speedY;
+            if(orb.y > CH) {
+                energyOrbs.splice(i,1);
+                i--;
+                continue;
+            }
+            if(rectCollide({x:playerX, y:playerY, w:PLAYER_SIZE, h:PLAYER_SIZE}, {x:orb.x, y:orb.y, w:22, h:22})) {
+                addEnergy(ENERGY_ORB_RECOVERY);
+                energyOrbs.splice(i,1);
+                i--;
+            }
+        }
+        
+        let increment = 5.5;
+        travelDistance = Math.min(MAX_DISTANCE, travelDistance + increment);
+        if(travelDistance >= MAX_DISTANCE && gameRunning) {
+            gameRunning = false;
+        }
+        
+        let spawnDelay = Math.max(500, 1000 - Math.floor((travelDistance / MAX_DISTANCE) * 500));
+        if(now - lastSpawnTime >= spawnDelay && enemies.length < 12) {
+            spawnEnemy();
+            lastSpawnTime = now;
+            if(Math.random() < 0.35) spawnEnemy();
+        }
+        
+        if(energyOrbs.length < 5 && now - lastOrbSpawn > 7000) {
+            spawnEnergyOrb();
+            lastOrbSpawn = now;
+        }
+        
+        updateUI();
+    }
+    
+    // ========== RENDERIZAÇÃO ==========
+    function drawStars() {
+        for(let i=0; i<500; i++) {
+            let sx = (i * 131) % CW, sy = (i * 253) % CH;
+            ctx.fillStyle = `rgba(255,240,200,${0.5+Math.sin(Date.now()*0.001+i)*0.3})`;
+            ctx.fillRect(sx, sy, 1.5, 1.5);
+        }
+    }
+    
+    // ========== BARRA DE ENERGIA - VERSÃO SIMPLES QUE COM CERTEZA APARECE ==========
+    function drawEnergyBar() {
+        // Posição no lado esquerdo
+        let barX = 15;
+        let barY = 80;
+        let barWidth = 30;
+        let barHeight = CH - 120;
+        let fillHeight = (currentEnergy / MAX_ENERGY) * barHeight;
+        
+        // Fundo preto
+        ctx.fillStyle = "#000000";
+        ctx.fillRect(barX, barY, barWidth, barHeight);
+        
+        // Borda verde
+        ctx.strokeStyle = "#0affcc";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(barX, barY, barWidth, barHeight);
+        
+        // Preenchimento (verde -> amarelo -> vermelho)
+        if(currentEnergy <= 100) {
+            ctx.fillStyle = "#ff0000";
+        } else if(currentEnergy <= 300) {
+            ctx.fillStyle = "#ffaa00";
+        } else {
+            ctx.fillStyle = "#00ff00";
+        }
+        ctx.fillRect(barX + 2, barY + barHeight - fillHeight, barWidth - 4, fillHeight);
+        
+        // Texto da energia
+        ctx.font = "bold 12px 'Orbitron'";
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText("⚡", barX + 8, barY - 5);
+        
+        ctx.font = "bold 11px 'Orbitron'";
+        ctx.fillStyle = "#aaffcc";
+        ctx.fillText(`${Math.floor(currentEnergy)}/${MAX_ENERGY}`, barX + 2, barY + barHeight + 15);
+        
+        // Alerta
+        if(lowEnergyMode) {
+            ctx.font = "bold 12px 'Orbitron'";
+            ctx.fillStyle = "#ff4444";
+            ctx.fillText("⚠", barX + 10, barY - 20);
+        }
+    }
+    
+    function drawShield() {
+        if(!shieldActive) return;
+        ctx.beginPath();
+        ctx.arc(playerX + PLAYER_SIZE/2, playerY + PLAYER_SIZE/2, PLAYER_SIZE/2 + 8, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(0, 255, 200, ${0.6 + Math.sin(Date.now() * 0.01) * 0.3})`;
+        ctx.lineWidth = 4;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(playerX + PLAYER_SIZE/2, playerY + PLAYER_SIZE/2, PLAYER_SIZE/2 + 4, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(100, 255, 200, 0.8)`;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+    }
+    
+    function drawPlayer() {
+        if(playerExplosion && !gameRunning) {
+            let size = 45 + (20 - playerExplosion.timer);
+            ctx.putImageData(fallback.explosion, playerExplosion.x, playerExplosion.y);
+            return;
+        }
+        if(!gameRunning) return;
+        
+        if(playerDamageFlash > 0) {
+            ctx.fillStyle = "white";
+            ctx.fillRect(playerX, playerY, PLAYER_SIZE, PLAYER_SIZE);
+        }
+        ctx.putImageData(fallback.player, playerX, playerY);
+        drawShield();
+    }
+    
+    function drawEnemies() {
+        for(let e of enemies) {
+            if(e.damageFlash > 0) {
+                ctx.fillStyle = "#ffff00";
+                ctx.fillRect(e.x, e.y, e.w, e.h);
+            }
+            if(e.type === "meteor") ctx.putImageData(fallback.meteor, e.x, e.y);
+            else ctx.putImageData(fallback.alien, e.x, e.y);
+            
+            if(e.hp > 1) {
+                ctx.fillStyle = "#aa3333";
+                ctx.fillRect(e.x, e.y-10, e.w, 4);
+                ctx.fillStyle = "#44ff44";
+                ctx.fillRect(e.x, e.y-10, e.w * (e.hp/e.maxHp), 4);
+            }
+        }
+    }
+    
+    function drawBullets() {
+        for(let b of bullets) {
+            ctx.fillStyle = "#ffff66";
+            ctx.fillRect(b.x, b.y, 8, 16);
+            ctx.fillStyle = "#ffaa44";
+            ctx.fillRect(b.x+2, b.y, 4, 12);
+        }
+        for(let b of enemyBullets) {
+            ctx.fillStyle = "#ff3366";
+            ctx.fillRect(b.x, b.y, 6, 12);
+        }
+    }
+    
+    function drawEnergyOrbs() {
+        for(let orb of energyOrbs) {
+            ctx.putImageData(fallback.energyOrb, orb.x, orb.y);
+            ctx.beginPath();
+            ctx.arc(orb.x + 11, orb.y + 11, 14, 0, Math.PI * 2);
+            ctx.fillStyle = `rgba(100, 200, 255, ${0.3 + Math.sin(Date.now() * 0.005) * 0.2})`;
+            ctx.fill();
+        }
+    }
+    
+    function drawExplosions() {
+        for(let i=0; i<explosions.length; i++) {
+            let exp = explosions[i];
+            let size = 35 + (12 - exp.timer);
+            ctx.putImageData(fallback.explosion, exp.x, exp.y);
+            exp.timer--;
+            if(exp.timer <= 0) {
+                explosions.splice(i,1);
+                i--;
+            }
+        }
+    }
+    
+    function drawProgressBar() {
+        let progress = travelDistance / MAX_DISTANCE;
+        let barWidth = Math.min(250, CW * 0.3);
+        let barX = CW - barWidth - 20;
+        let barY = 20;
+        
+        ctx.fillStyle = "#112244cc";
+        ctx.fillRect(barX, barY, barWidth, 20);
+        ctx.fillStyle = "#55ff99";
+        ctx.fillRect(barX, barY, barWidth * progress, 20);
+        ctx.fillStyle = "#eef";
+        ctx.font = "bold 10px 'Orbitron'";
+        ctx.fillText("🌍 PROGRESSO", barX + 10, barY - 5);
+        
+        ctx.beginPath();
+        ctx.arc(CW - 45, 58, 22, 0, Math.PI*2);
+        ctx.fillStyle = "#2c7da0";
+        ctx.fill();
+        ctx.fillStyle = "#61a5c2";
+        ctx.beginPath();
+        ctx.ellipse(CW - 55, 53, 7, 6, 0, 0, Math.PI*2);
+        ctx.fill();
+    }
+    
+    function drawStatus() {
+        if(!gameRunning && !playerExplosion) {
+            ctx.font = "bold 36px 'Orbitron'";
+            ctx.fillStyle = travelDistance >= MAX_DISTANCE ? "#aaffdd" : "#ff8866";
+            let msg = travelDistance >= MAX_DISTANCE ? "✨ VITÓRIA! 🌍" : "💥 GAME OVER 💥";
+            ctx.fillText(msg, CW/2 - ctx.measureText(msg).width/2, CH/2 - 50);
+            ctx.font = "16px monospace";
+            ctx.fillStyle = "#bbddff";
+            ctx.fillText("Clique em REINICIAR", CW/2 - 100, CH/2 + 30);
+        }
+    }
+    
+    function drawCrosshair() {
+        if(gameRunning) {
+            ctx.beginPath(); ctx.arc(mouseAimX, mouseAimY, 14, 0, Math.PI*2);
+            ctx.strokeStyle = "#0affcc";
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(mouseAimX-22, mouseAimY); ctx.lineTo(mouseAimX-10, mouseAimY);
+            ctx.moveTo(mouseAimX+22, mouseAimY); ctx.lineTo(mouseAimX+10, mouseAimY);
+            ctx.moveTo(mouseAimX, mouseAimY-22); ctx.lineTo(mouseAimX, mouseAimY-10);
+            ctx.moveTo(mouseAimX, mouseAimY+22); ctx.lineTo(mouseAimX, mouseAimY+10);
+            ctx.stroke();
+        }
+    }
+    
+    function render() {
+        ctx.clearRect(0, 0, CW, CH);
+        let grad = ctx.createLinearGradient(0,0,0,CH);
+        grad.addColorStop(0,"#010018"); grad.addColorStop(1,"#0a0f2c");
+        ctx.fillStyle=grad; ctx.fillRect(0,0,CW,CH);
+        drawStars();
+        drawEnemies();
+        drawBullets();
+        drawEnergyOrbs();
+        drawPlayer();
+        drawExplosions();
+        drawEnergyBar();  // BARRA DE ENERGIA - AGORA BEM VISÍVEL
+        drawProgressBar();
+        drawStatus();
+        drawCrosshair();
+    }
+    
+    // ========== EVENTOS ==========
+    function handleClick(e) {
+        e.preventDefault();
+        const rect = canvas.getBoundingClientRect();
+        let clientX = e.touches ? e.touches[0].clientX : e.clientX;
+        let canvasX = (clientX - rect.left) * (canvas.width/rect.width);
+        mouseAimX = Math.min(Math.max(canvasX, 0), CW);
+        shootRequest = true;
+    }
+    
+    function onMouseMove(e) {
+        const rect = canvas.getBoundingClientRect();
+        mouseAimX = Math.min(Math.max((e.clientX - rect.left) * (canvas.width/rect.width), 0), CW);
+    }
+    
+    function handleMouseUp() {
+        shootRequest = false;
+    }
+    
+    function handleKeyDown(e) {
+        let key = e.key.toLowerCase();
+        if(keys.hasOwnProperty(key)) { keys[key] = true; e.preventDefault(); }
+        if(key === 'e') { keys.e = true; e.preventDefault(); }
+        if(e.key === 'ArrowUp') keys.ArrowUp = true;
+        if(e.key === 'ArrowDown') keys.ArrowDown = true;
+        if(e.key === 'ArrowLeft') keys.ArrowLeft = true;
+        if(e.key === 'ArrowRight') keys.ArrowRight = true;
+        e.preventDefault();
+    }
+    
+    function handleKeyUp(e) {
+        let key = e.key.toLowerCase();
+        if(keys.hasOwnProperty(key)) { keys[key] = false; }
+        if(e.key === 'ArrowUp') keys.ArrowUp = false;
+        if(e.key === 'ArrowDown') keys.ArrowDown = false;
+        if(e.key === 'ArrowLeft') keys.ArrowLeft = false;
+        if(e.key === 'ArrowRight') keys.ArrowRight = false;
+        e.preventDefault();
+    }
+    
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+    canvas.addEventListener('mousedown', handleClick);
+    window.addEventListener('mouseup', handleMouseUp);
+    canvas.addEventListener('mousemove', onMouseMove);
+    canvas.addEventListener('touchstart', (e) => { e.preventDefault(); handleClick(e); }, {passive: false});
+    window.addEventListener('touchend', () => { shootRequest = false; });
+    canvas.addEventListener('touchmove', (e) => { e.preventDefault(); const rect = canvas.getBoundingClientRect(); mouseAimX = Math.min(Math.max((e.touches[0].clientX - rect.left) * (canvas.width/rect.width), 0), CW); }, {passive: false});
+    
+    document.getElementById('restartButton').addEventListener('click', () => { restartGame(); });
+    
+    document.getElementById('loadingScreen').classList.add('hide');
+    
+    let lastFrameTime = 0;
+    function gameLoop(now) {
+        requestAnimationFrame(gameLoop);
+        if(lastFrameTime === 0) { lastFrameTime = now; lastSpawnTime = now; lastOrbSpawn = now; }
+        if(!canShoot && shootCooldownRemaining > 0) {
+            let delta = Math.min(50, now - lastFrameTime);
+            shootCooldownRemaining -= delta;
+            if(shootCooldownRemaining <= 0) canShoot = true;
+        }
+        updateGame(now);
+        render();
+        lastFrameTime = now;
+    }
+    
+    restartGame();
+    gameLoop();
+})();
+</script>
+</body>
+</html>

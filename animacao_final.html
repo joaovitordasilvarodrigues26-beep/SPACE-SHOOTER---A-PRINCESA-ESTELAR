@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>🎬 ANIMAÇÃO FINAL - TERRA SALVA!</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            user-select: none;
+        }
+        body {
+            background: #000;
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-family: 'Orbitron', 'Courier New', monospace;
+            overflow: hidden;
+        }
+        canvas {
+            display: block;
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            cursor: pointer;
+        }
+        .controls {
+            position: fixed;
+            bottom: 20px;
+            left: 0;
+            right: 0;
+            text-align: center;
+            z-index: 10;
+            background: rgba(0,0,0,0.7);
+            padding: 10px;
+            color: white;
+            font-family: monospace;
+        }
+        button {
+            background: #ff3366;
+            border: none;
+            color: white;
+            padding: 10px 20px;
+            margin: 5px;
+            border-radius: 30px;
+            cursor: pointer;
+            font-weight: bold;
+            font-size: 16px;
+        }
+        button:hover {
+            background: #ff0044;
+            transform: scale(1.02);
+        }
+        .status {
+            position: fixed;
+            top: 20px;
+            left: 20px;
+            background: rgba(0,0,0,0.7);
+            padding: 8px 15px;
+            border-radius: 20px;
+            color: #0affcc;
+            font-family: monospace;
+            z-index: 10;
+        }
+    </style>
+</head>
+<body>
+
+<canvas id="animationCanvas"></canvas>
+<div class="controls">
+    <button id="playBtn">🎬 INICIAR ANIMAÇÃO FINAL</button>
+    <button id="resetBtn">🔄 REINICIAR</button>
+</div>
+<div class="status" id="statusText">⏸️ Animação parada - Clique em INICIAR</div>
+
+<script>
+    (function() {
+        const canvas = document.getElementById('animationCanvas');
+        let ctx = canvas.getContext('2d');
+        let CW = window.innerWidth;
+        let CH = window.innerHeight;
+        
+        function resizeCanvas() {
+            CW = window.innerWidth;
+            CH = window.innerHeight;
+            canvas.width = CW;
+            canvas.height = CH;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+        
+        // ========== CONFIGURAÇÕES DA ANIMAÇÃO ==========
+        let animationActive = false;
+        let animationTimer = 0;
+        let earthSize = 0;
+        let rocketScale = 1;
+        let rocketX = 0, rocketY = 0;
+        let playerSize = 54;
+        
+        let startRocketX = CW/2;
+        let startRocketY = CH/2;
+        
+        let earthImg = null;
+        let playerImg = null;
+        let imagesLoaded = 0;
+        
+        let fallbackEarth = null;
+        let fallbackPlayer = null;
+        
+        function generateFallbackSprites() {
+            const offCanvas = document.createElement('canvas');
+            const offCtx = offCanvas.getContext('2d');
+            
+            offCanvas.width = 200;
+            offCanvas.height = 200;
+            offCtx.fillStyle = "#2c7da0";
+            offCtx.beginPath();
+            offCtx.arc(100, 100, 95, 0, Math.PI*2);
+            offCtx.fill();
+            offCtx.fillStyle = "#61a5c2";
+            offCtx.beginPath();
+            offCtx.ellipse(70, 85, 30, 25, 0, 0, Math.PI*2);
+            offCtx.fill();
+            offCtx.fillStyle = "#2c7da0";
+            offCtx.beginPath();
+            offCtx.ellipse(130, 110, 32, 24, 0, 0, Math.PI*2);
+            offCtx.fill();
+            offCtx.fillStyle = "#aaffcc";
+            offCtx.font = "bold 20px monospace";
+            offCtx.fillText("🌍", 85, 105);
+            fallbackEarth = offCtx.getImageData(0, 0, 200, 200);
+            
+            offCanvas.width = playerSize;
+            offCanvas.height = playerSize;
+            offCtx.clearRect(0, 0, playerSize, playerSize);
+            offCtx.fillStyle = "#2ad4ff";
+            offCtx.beginPath();
+            offCtx.moveTo(playerSize/2, 4);
+            offCtx.lineTo(playerSize-10, playerSize-14);
+            offCtx.lineTo(playerSize/2, playerSize-6);
+            offCtx.lineTo(10, playerSize-14);
+            offCtx.fill();
+            offCtx.fillStyle = "#ffdd77";
+            offCtx.fillRect(playerSize/2-7, 8, 14, 18);
+            offCtx.fillStyle = "#ff6633";
+            offCtx.beginPath();
+            offCtx.moveTo(playerSize/2, playerSize-12);
+            offCtx.lineTo(playerSize/2-9, playerSize+2);
+            offCtx.lineTo(playerSize/2+9, playerSize+2);
+            offCtx.fill();
+            offCtx.fillStyle = "#1188ff";
+            offCtx.beginPath();
+            offCtx.moveTo(10, playerSize-18);
+            offCtx.lineTo(4, playerSize-6);
+            offCtx.lineTo(18, playerSize-12);
+            offCtx.fill();
+            fallbackPlayer = offCtx.getImageData(0, 0, playerSize, playerSize);
+            
+            if(!imagesLoaded) {
+                setTimeout(() => {
+                    document.getElementById('statusText').innerHTML = "🎨 Usando gráficos automáticos (sem imagens externas)";
+                }, 500);
+            }
+        }
+        
+        earthImg = new Image();
+        playerImg = new Image();
+        earthImg.src = 'earth.png';
+        playerImg.src = 'player.png';
+        
+        earthImg.onload = () => { imagesLoaded++; if(imagesLoaded === 2) document.getElementById('statusText').innerHTML = "✅ Imagens carregadas!"; };
+        playerImg.onload = () => { imagesLoaded++; if(imagesLoaded === 2) document.getElementById('statusText').innerHTML = "✅ Imagens carregadas!"; };
+        earthImg.onerror = () => { console.log("earth.png não encontrada"); };
+        playerImg.onerror = () => { console.log("player.png não encontrada"); };
+        
+        generateFallbackSprites();
+        
+        function drawImageOrFallback(img, fallback, x, y, w, h) {
+            if(img && img.complete && img.naturalWidth > 0) {
+                ctx.drawImage(img, x, y, w, h);
+            } else if(fallback) {
+                ctx.save();
+                ctx.scale(w/fallback.width, h/fallback.height);
+                ctx.putImageData(fallback, x/(w/fallback.width), y/(h/fallback.height));
+                ctx.restore();
+            }
+        }
+        
+        function startAnimation() {
+            animationActive = true;
+            animationTimer = 0;
+            earthSize = 0;
+            rocketScale = 1;
+            startRocketX = CW/2;
+            startRocketY = CH/2;
+            rocketX = startRocketX;
+            rocketY = startRocketY;
+            document.getElementById('statusText').innerHTML = "🎬 ANIMAÇÃO RODANDO...";
+        }
+        
+        function resetAnimation() {
+            animationActive = false;
+            animationTimer = 0;
+            earthSize = 0;
+            rocketScale = 1;
+            document.getElementById('statusText').innerHTML = "⏸️ Animação parada - Clique em INICIAR";
+        }
+        
+        function updateAnimation() {
+            if(!animationActive) return;
+            
+            animationTimer += 16;
+            
+            if(animationTimer < 60) {
+                earthSize = (animationTimer / 60) * Math.min(CW, CH) * 0.85;
+                rocketScale = 1;
+                document.getElementById('statusText').innerHTML = `🌍 TERRA CRESCENDO... ${Math.floor(animationTimer/6)}%`;
+            } 
+            else if(animationTimer >= 60 && animationTimer < 200) {
+                earthSize = Math.min(CW, CH) * 0.85;
+                let progress = (animationTimer - 60) / 140;
+                rocketScale = Math.max(0, 1 - progress);
+                let percent = Math.floor(progress * 100);
+                document.getElementById('statusText').innerHTML = `🚀 NAVE ENCOLHENDO... ${percent}%`;
+            } 
+            else if(animationTimer >= 200) {
+                rocketScale = 0;
+                animationActive = false;
+            }
+        }
+        
+        // ========== RENDERIZAÇÃO ==========
+        function drawStars() {
+            for(let i=0; i<400; i++) {
+                let sx = (i * 131) % CW;
+                let sy = (i * 253) % CH;
+                let brightness = 0.5 + Math.sin(Date.now() * 0.001 + i) * 0.3;
+                ctx.fillStyle = `rgba(255, 240, 200, ${brightness})`;
+                ctx.fillRect(sx, sy, 1.5, 1.5);
+            }
+        }
+        
+        function drawEarth() {
+            if(earthSize <= 0) return;
+            
+            let earthX = CW/2 - earthSize/2;
+            let earthY = CH/2 - earthSize/2;
+            
+            ctx.shadowBlur = 20;
+            ctx.shadowColor = "#0af";
+            drawImageOrFallback(earthImg, fallbackEarth, earthX, earthY, earthSize, earthSize);
+            ctx.shadowBlur = 0;
+        }
+        
+        function drawRocket() {
+            if(rocketScale <= 0.02) return;
+            
+            let currentSize = playerSize * rocketScale;
+            let drawX = rocketX - currentSize/2;
+            let drawY = rocketY - currentSize/2;
+            
+            if(rocketScale < 0.7 && rocketScale > 0.05) {
+                for(let i=0; i<12; i++) {
+                    let alpha = 0.7 - (i * 0.05) - ((1 - rocketScale) * 0.5);
+                    if(alpha < 0) alpha = 0;
+                    ctx.fillStyle = `rgba(255, 80, 0, ${alpha})`;
+                    ctx.beginPath();
+                    ctx.ellipse(rocketX - i*4, rocketY + currentSize/2 + i*2, 12 - i*0.8, 6 - i*0.4, 0, 0, Math.PI*2);
+                    ctx.fill();
+                }
+                ctx.fillStyle = `rgba(255, 150, 0, 0.8)`;
+                ctx.beginPath();
+                ctx.moveTo(rocketX - 8, rocketY + currentSize/2);
+                ctx.lineTo(rocketX, rocketY + currentSize/2 + 15 * rocketScale);
+                ctx.lineTo(rocketX + 8, rocketY + currentSize/2);
+                ctx.fill();
+            }
+            
+            ctx.shadowBlur = 10;
+            ctx.shadowColor = "#ff6600";
+            drawImageOrFallback(playerImg, fallbackPlayer, drawX, drawY, currentSize, currentSize);
+            ctx.shadowBlur = 0;
+        }
+        
+        // ========== TEXTO DA HISTÓRIA (SEM APAGAR A ANIMAÇÃO) ==========
+        function drawStoryText() {
+            // Fundo semi-transparente APENAS para o texto (parte inferior)
+            ctx.fillStyle = "rgba(0,0,0,0.75)";
+            ctx.fillRect(0, CH - 180, CW, 180);
+            
+            // Título
+            ctx.font = "bold 24px 'Orbitron'";
+            ctx.fillStyle = "#ffdd88";
+            ctx.shadowBlur = 0;
+            ctx.fillText("✨ TERRA SALVA! ✨", CW/2-120, CH - 155);
+            
+            // Texto da história
+            const storyLines = [
+                "A princesa ativou o CRISTAL DA PAZ!",
+                "Os alienígenas deixaram o planeta para sempre.",
+                "VOCÊ É UM HERÓI! 🏆",
+                "A princesa agradece por sua coragem."
+            ];
+            
+            ctx.font = "14px monospace";
+            ctx.fillStyle = "#aaffdd";
+            
+            let startY = CH - 115;
+            for(let i = 0; i < storyLines.length; i++) {
+                let text = storyLines[i];
+                let x = CW/2 - ctx.measureText(text).width/2;
+                ctx.fillText(text, x, startY + i * 22);
+            }
+            
+            // Botão para fechar
+            let pulse = 1 + Math.sin(Date.now() * 0.005) * 0.05;
+            ctx.save();
+            ctx.translate(CW/2, CH - 30);
+            ctx.scale(pulse, pulse);
+            ctx.font = "bold 14px 'Orbitron'";
+            ctx.fillStyle = "#44ffaa";
+            ctx.fillText("👉 CLIQUE PARA VOLTAR 👈", -100, 0);
+            ctx.restore();
+        }
+        
+        function drawDuringAnimation() {
+            if(animationTimer >= 60 && animationTimer < 200) {
+                ctx.fillStyle = "rgba(0,0,0,0.6)";
+                ctx.fillRect(CW/2 - 200, CH - 70, 400, 50);
+                ctx.font = "bold 16px 'Orbitron'";
+                ctx.fillStyle = "#ffffaa";
+                ctx.fillText("🌍 ENTRANDO NA ATMOSFERA...", CW/2-115, CH - 40);
+                
+                ctx.font = "11px monospace";
+                ctx.fillStyle = "#ffcc88";
+                ctx.fillText("A princesa está a bordo!", CW/2-80, CH - 22);
+            } else if(animationTimer > 0 && animationTimer < 60) {
+                ctx.fillStyle = "rgba(0,0,0,0.6)";
+                ctx.fillRect(CW/2 - 180, CH - 70, 360, 40);
+                ctx.font = "bold 16px 'Orbitron'";
+                ctx.fillStyle = "#aaffdd";
+                ctx.fillText("🌍 APROXIMANDO DA TERRA...", CW/2-110, CH - 40);
+                
+                ctx.font = "11px monospace";
+                ctx.fillStyle = "#88aaff";
+                ctx.fillText("Levando a princesa de volta", CW/2-90, CH - 22);
+            }
+        }
+        
+        function drawGuide() {
+            if(!animationActive && animationTimer === 0) {
+                ctx.font = "20px monospace";
+                ctx.fillStyle = "#88aaff";
+                ctx.shadowBlur = 0;
+                ctx.fillText("Clique em 'INICIAR ANIMAÇÃO FINAL' para ver", CW/2-200, CH/2 + 100);
+                ctx.font = "14px monospace";
+                ctx.fillStyle = "#6688aa";
+                ctx.fillText("A Terra vai crescer e a nave vai diminuir até sumir", CW/2-190, CH/2 + 140);
+                
+                let previewX = CW/2 - 50;
+                let previewY = CH/2 - 80;
+                ctx.fillStyle = "#2c7da0";
+                ctx.beginPath();
+                ctx.arc(previewX + 40, previewY + 40, 38, 0, Math.PI*2);
+                ctx.fill();
+                ctx.fillStyle = "#61a5c2";
+                ctx.beginPath();
+                ctx.ellipse(previewX + 28, previewY + 35, 12, 10, 0, 0, Math.PI*2);
+                ctx.fill();
+                ctx.fillStyle = "#2c7da0";
+                ctx.beginPath();
+                ctx.ellipse(previewX + 52, previewY + 45, 13, 9, 0, 0, Math.PI*2);
+                ctx.fill();
+                
+                ctx.fillStyle = "#2ad4ff";
+                ctx.beginPath();
+                ctx.moveTo(previewX + 80, previewY + 40);
+                ctx.lineTo(previewX + 70, previewY + 35);
+                ctx.lineTo(previewX + 80, previewY + 30);
+                ctx.fill();
+            }
+        }
+        
+        function render() {
+            ctx.clearRect(0, 0, CW, CH);
+            
+            let grad = ctx.createLinearGradient(0,0,0,CH);
+            grad.addColorStop(0,"#010018");
+            grad.addColorStop(1,"#0a0f2c");
+            ctx.fillStyle = grad;
+            ctx.fillRect(0,0,CW,CH);
+            
+            drawStars();
+            drawEarth();      // TERRA SEMPRE VISÍVEL
+            drawRocket();     // NAVE SEMPRE VISÍVEL
+            
+            if(animationActive) {
+                drawDuringAnimation();  // Mensagens durante a animação
+                if(animationTimer >= 200) {
+                    drawStoryText();    // História no final (sem apagar a Terra)
+                }
+            } else if(!animationActive && animationTimer >= 200) {
+                drawStoryText();        // História após o fim
+            } else {
+                drawGuide();
+            }
+        }
+        
+        function handleCanvasClick() {
+            if(!animationActive && animationTimer >= 200) {
+                resetAnimation();
+                if(window.parent && window.parent !== window) {
+                    window.parent.postMessage('closeAnimation', '*');
+                }
+            }
+        }
+        
+        canvas.addEventListener('click', handleCanvasClick);
+        
+        function animate() {
+            updateAnimation();
+            render();
+            requestAnimationFrame(animate);
+        }
+        
+        document.getElementById('playBtn').addEventListener('click', () => {
+            startAnimation();
+        });
+        
+        document.getElementById('resetBtn').addEventListener('click', () => {
+            resetAnimation();
+        });
+        
+        window.addEventListener('resize', () => {
+            resizeCanvas();
+            startRocketX = CW/2;
+            startRocketY = CH/2;
+            if(animationActive) {
+                rocketX = startRocketX;
+                rocketY = startRocketY;
+            }
+        });
+        
+        animate();
+        
+        console.log("🎬 Arquivo de animação final carregado!");
+        console.log("Clique em 'INICIAR ANIMAÇÃO FINAL' para ver a Terra crescer e a nave diminuir");
+    })();
+</script>
+</body>
+</html>
